@@ -1334,7 +1334,13 @@ Context2d::DrawImage(const Napi::CallbackInfo& info) {
   double fx = dw / sw * current_scale_x; // transforms[1] is scale on X
   double fy = dh / sh * current_scale_y; // transforms[2] is scale on X
   bool needScale = dw != sw || dh != sh;
-  bool needCut = sw != source_w || sh != source_h || sx < 0 || sy < 0;
+  // A cut is needed whenever the source rectangle does not exactly cover the
+  // whole source surface. This includes a positive sx/sy whose source rectangle
+  // still spans the full source width/height (e.g. a window the size of the
+  // sticker placed at column/row 1 on a 2x2 sticker): previously only negative
+  // offsets were detected, so the full sticker was printed instead of the
+  // windowed region.
+  bool needCut = sw != source_w || sh != source_h || sx != 0 || sy != 0;
   bool sameCanvas = surface == canvas()->ensureSurface();
   bool needsExtraSurface = sameCanvas || needCut || needScale;
   cairo_surface_t *surfTemp = NULL;
@@ -1371,21 +1377,31 @@ Context2d::DrawImage(const Napi::CallbackInfo& info) {
     if (real_h > source_h) {
       real_h = source_h;
     }
+    // the source rectangle lies entirely outside the source surface (e.g. a
+    // window placed past the last column/row). The spec still wants the source
+    // composited as fully transparent, so keep the rest of the pipeline (shadow,
+    // operator, alpha) untouched and simply feed it an empty surface.
+    if (real_w <= 0 || real_h <= 0) {
+      real_w = real_h = 0;
+      translate_x = translate_y = 0;
+    }
     // TODO: find a way to limit the surfTemp to real_w and real_h if fx and fy are bigger than 1.
     // there are no more pixel than the one available in the source, no need to create a bigger surface.
-    surfTemp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, round(real_w * fx), round(real_h * fy));
+    surfTemp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)(std::max)(1.0, round(real_w * fx)), (int)(std::max)(1.0, round(real_h * fy)));
     ctxTemp = cairo_create(surfTemp);
     cairo_scale(ctxTemp, fx, fy);
-    if (sx > 0) {
-      translate_x = sx;
+    if (real_w > 0 && real_h > 0) {
+      if (sx > 0) {
+        translate_x = sx;
+      }
+      if (sy > 0) {
+        translate_y = sy;
+      }
+      cairo_set_source_surface(ctxTemp, surface, -translate_x, -translate_y);
+      cairo_pattern_set_filter(cairo_get_source(ctxTemp), state->imageSmoothingEnabled ? state->patternQuality : CAIRO_FILTER_NEAREST);
+      cairo_pattern_set_extend(cairo_get_source(ctxTemp), CAIRO_EXTEND_REFLECT);
+      cairo_paint_with_alpha(ctxTemp, 1);
     }
-    if (sy > 0) {
-      translate_y = sy;
-    }
-    cairo_set_source_surface(ctxTemp, surface, -translate_x, -translate_y);
-    cairo_pattern_set_filter(cairo_get_source(ctxTemp), state->imageSmoothingEnabled ? state->patternQuality : CAIRO_FILTER_NEAREST);
-    cairo_pattern_set_extend(cairo_get_source(ctxTemp), CAIRO_EXTEND_REFLECT);
-    cairo_paint_with_alpha(ctxTemp, 1);
     surface = surfTemp;
   }
   // apply shadow if there is one

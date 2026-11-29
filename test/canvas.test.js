@@ -2614,6 +2614,79 @@ describe('Canvas', function () {
     assert.strictEqual(count, 500 * 500)
   })
 
+  it('Context2d#drawImage() source rectangle origin (sx, sy)', function () {
+    // 2x2 sticker: red | green / blue | white, each cell fully opaque
+    function makeSticker () {
+      const sticker = createCanvas(2, 2)
+      const sctx = sticker.getContext('2d')
+      const cells = [
+        [255, 0, 0], [0, 255, 0],
+        [0, 0, 255], [255, 255, 255]
+      ]
+      cells.forEach(([r, g, b], i) => {
+        sctx.fillStyle = `rgb(${r},${g},${b})`
+        sctx.fillRect(i % 2, (i / 2) | 0, 1, 1)
+      })
+      return sticker
+    }
+
+    function px (canvas, x, y) {
+      return Array.from(ctx2d(canvas).getImageData(x, y, 1, 1).data)
+    }
+
+    function ctx2d (canvas) {
+      return canvas.getContext('2d')
+    }
+
+    function windowed (sticker, sx, sy, w, h) {
+      const out = createCanvas(w, h)
+      out.getContext('2d').drawImage(sticker, sx, sy, w, h, 0, 0, w, h)
+      return out
+    }
+
+    const sticker = makeSticker()
+
+    // full sheet, origin at column 0 row 0: red, green, blue, white unchanged
+    let out = windowed(sticker, 0, 0, 2, 2)
+    assert.deepStrictEqual(px(out, 0, 0), [255, 0, 0, 255])
+    assert.deepStrictEqual(px(out, 1, 0), [0, 255, 0, 255])
+    assert.deepStrictEqual(px(out, 0, 1), [0, 0, 255, 255])
+    assert.deepStrictEqual(px(out, 1, 1), [255, 255, 255, 255])
+
+    // 1x1 window on the bottom-right cell only: stays white, no offset stacking
+    out = windowed(sticker, 1, 1, 1, 1)
+    assert.deepStrictEqual(px(out, 0, 0), [255, 255, 255, 255])
+
+    // 2x2 window with origin at column 1 row 1: white top-left, rest transparent
+    out = windowed(sticker, 1, 1, 2, 2)
+    assert.deepStrictEqual(px(out, 0, 0), [255, 255, 255, 255])
+    assert.deepStrictEqual(px(out, 1, 0), [0, 0, 0, 0])
+    assert.deepStrictEqual(px(out, 0, 1), [0, 0, 0, 0])
+    assert.deepStrictEqual(px(out, 1, 1), [0, 0, 0, 0])
+
+    // origin column 1 row 0: green top-left, white bottom-left, right col transparent
+    out = windowed(sticker, 1, 0, 2, 2)
+    assert.deepStrictEqual(px(out, 0, 0), [0, 255, 0, 255])
+    assert.deepStrictEqual(px(out, 1, 0), [0, 0, 0, 0])
+    assert.deepStrictEqual(px(out, 0, 1), [255, 255, 255, 255])
+    assert.deepStrictEqual(px(out, 1, 1), [0, 0, 0, 0])
+
+    // origin column 0 row 1: blue and white on top, whole bottom row transparent
+    out = windowed(sticker, 0, 1, 2, 2)
+    assert.deepStrictEqual(px(out, 0, 0), [0, 0, 255, 255])
+    assert.deepStrictEqual(px(out, 1, 0), [255, 255, 255, 255])
+    assert.deepStrictEqual(px(out, 0, 1), [0, 0, 0, 0])
+    assert.deepStrictEqual(px(out, 1, 1), [0, 0, 0, 0])
+
+    // window entirely outside the sticker: everything transparent
+    out = windowed(sticker, 2, 2, 2, 2)
+    for (let y = 0; y < 2; y++) {
+      for (let x = 0; x < 2; x++) {
+        assert.deepStrictEqual(px(out, x, y), [0, 0, 0, 0])
+      }
+    }
+  })
+
   it('Context2d#SetFillColor()', function () {
     const canvas = createCanvas(2, 2)
     const ctx = canvas.getContext('2d')
